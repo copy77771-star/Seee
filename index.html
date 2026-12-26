@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>...</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:monospace;overflow:hidden}
+.s{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.s.on{display:flex}
+#start{background:radial-gradient(circle,#1c2440,#05060c 70%)}
+#cam{transform-origin:50% 50%;transition:transform 2.6s cubic-bezier(.6,0,.4,1)}
+#env{position:relative;width:260px;height:170px;perspective:700px}
+#env svg{position:absolute;left:0;top:0;overflow:visible}
+#flap{transform-origin:130px 0;transition:transform 1.3s ease-in-out,z-index 0s .65s;z-index:4}
+#env.open #flap{transform:rotateX(180deg);z-index:1}
+#inside{z-index:2}#glow{opacity:0;transition:opacity 1.5s 1s}#env.open #glow{opacity:1}
+#front{z-index:3}
+#ev{position:fixed;inset:0}
+#go{position:relative;margin-top:260px;padding:15px 62px;font:20px monospace;color:#fff;background:#3b5bff;border:0;border-radius:30px;box-shadow:0 0 30px #3b5bff99;transition:opacity .4s}
+#light{position:fixed;inset:0;background:#e6e4da;opacity:0;pointer-events:none;transition:opacity 1.4s;z-index:9}
+#num{font-size:140px;font-weight:bold}
+#num.a{animation:n 1.8s ease-out}
+@keyframes n{0%{transform:scale(2.2);opacity:0}25%{transform:scale(1);opacity:1}80%{opacity:1}100%{opacity:0;transform:scale(.8)}}
+#term{align-items:flex-start;justify-content:flex-start;text-align:left;padding:14px;color:#00ff5a;font-size:13px;white-space:pre-wrap;overflow:hidden;text-shadow:0 0 6px #00ff5a}
+#found{background:radial-gradient(circle,#3a0000,#000 75%);justify-content:flex-start;overflow:auto}
+#eye{width:300px;height:180px;margin-top:4vh;flex:none}
+#iris{transition:transform .25s}
+h1{color:#ff2b2b;font-size:30px;margin:10px;letter-spacing:2px;animation:g .2s infinite}
+@keyframes g{50%{text-shadow:3px 0 #0ff,-3px 0 #f0f;transform:translateX(2px)}}
+#box{transform:translateY(110vh);transition:transform .8s cubic-bezier(.2,.9,.3,1.1) .9s;padding:0 16px 20px}
+#found.on #box.up{transform:none}
+#dots{font-size:36px;letter-spacing:14px;margin:8px;min-height:44px}
+#pad{display:grid;grid-template-columns:repeat(3,74px);gap:9px;justify-content:center}
+#pad button{height:52px;background:#210000;border:1px solid #ff3b3b;border-radius:10px;color:#fff;font:21px monospace}
+#end{background:#04130a;color:#4dff91;font-size:18px;padding:20px}
+/* строгий вид */
+#found{background:#000;font-family:monospace}
+h1{color:#e8e8e8;font-size:23px;letter-spacing:6px;font-weight:600;animation:none;margin:14px 0 4px}
+#info{color:#ff4a4a;font-size:12px;text-align:left;border-top:1px solid #3a0d0d;border-bottom:1px solid #3a0d0d;padding:8px 0;margin:6px 0 12px;width:270px;white-space:pre;line-height:1.6}
+#pad button{background:#101214;border:1px solid #2b2f33;border-radius:50%;width:62px;height:62px;justify-self:center}
+#pad button:active{background:#3a3f45}
+</style></head><body>
+
+<div class="s on" id="start">
+ <canvas id="ev"></canvas>
+ <button id="go">Открыть</button>
+</div>
+
+<div class="s" id="count"><div id="num"></div></div>
+<div class="s" id="term"></div>
+
+<div class="s" id="found">
+ <canvas id="eye"></canvas>
+ <h1>ВАС ЗАМЕТИЛИ</h1>
+ <div id="info"></div>
+ <div id="box">
+  <div>Введите 4-значный код</div>
+  <div id="dots">____</div><div id="pad"></div><p id="msg"></p>
+ </div>
+</div>
+
+<div class="s" id="end"><h2>ЭТО БЫЛА ШУТКА</h2><p>Никакого вируса нет.<br>Ничего не взломано и никуда не отправлено.</p></div>
+<div id="light"></div>
+
+<script>
+const tg=window.Telegram&&window.Telegram.WebApp, $=id=>document.getElementById(id);
+const raw=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||(location.hash.match(/^#(\d{4})/)||[])[1];
+const CODE=/^\d{4}$/.test(raw)?raw:'0000';
+if(tg){tg.ready();tg.expand();}
+const show=id=>document.querySelectorAll('.s').forEach(e=>e.classList.toggle('on',e.id===id));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let ac;
+/* ===== музыка (синтезируется на месте) ===== */
+let master,timer,step=0,mode=0;
+function note(f,t,d,type,vol,to){const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
+ g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(master);o.start(t);o.stop(t+d+.05)}
+function tone(f,d,type,vol){if(ac)note(f,ac.currentTime,d,type||'square',vol||.05)}
+function music(){
+ if(!ac)return;master=ac.createDynamicsCompressor();master.connect(ac.destination);
+ timer=setInterval(()=>{const t=ac.currentTime+.05,i=step++;
+  if(i%16==0){[55,55.6,82.4].forEach(f=>note(f,t,3.4,'sawtooth',.045));}
+  if(mode==0){if(i%4==0)note([440,523,659,622][(i/4)%4],t,1.4,'sine',.07)}
+  else{if(i%4<2)note(90,t,.25,'sine',.5,35);                      /* сердцебиение */
+   note([220,262,311,370][i%4]*(mode>1?2:1),t,.12,'square',.022);
+   if(mode>1&&i%8==0)note(880,t,.8,'sawtooth',.05,440)}           /* сирена */
+ },200);
+}
+/* ===== конверт ===== */
+const ev=$('ev'),E=ev.getContext('2d'),K=window.devicePixelRatio||1;
+ev.width=innerWidth*K;ev.height=innerHeight*K;ev.style.width=innerWidth+'px';ev.style.height=innerHeight+'px';
+const ease=x=>x<0?0:x>1?1:x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+function poly(p,fill,line){E.beginPath();p.forEach((q,i)=>i?E.lineTo(...q):E.moveTo(...q));E.closePath();E.fillStyle=fill;E.fill();if(line){E.strokeStyle=line;E.lineWidth=1;E.stroke()}}
+function envelope(open,zoom){
+ const W=innerWidth,H=innerHeight;E.setTransform(K,0,0,K,0,0);E.clearRect(0,0,W,H);
+ const z=Math.pow(16,zoom);E.translate(W/2,H/2-40+40*ease(zoom*3));E.scale(z,z);E.translate(0,-10*zoom);
+ poly([[-130,-85],[130,-85],[130,85],[-130,85]],'#a9a291');
+ const flapY=-85+105*Math.cos(Math.PI*open);
+ const flap=()=>{poly([[-130,-85],[130,-85],[0,flapY]],open<.5?'#ddd7c5':'#c4bda9','#aaa391');if(open<.15){E.beginPath();E.arc(0,12,15,0,7);E.fillStyle='#b3202a';E.fill()}};
+ if(open>=.5)flap();
+ if(open>0){const g=E.createRadialGradient(0,-25,2,0,-25,120);g.addColorStop(0,'rgba(255,253,240,'+open+')');g.addColorStop(1,'rgba(255,253,240,0)');E.fillStyle=g;E.fillRect(-130,-85,260,140)}
+ poly([[-130,-85],[0,15],[130,-85],[130,85],[-130,85]],'#ece7d8','#c9c2ae');
+ poly([[-130,85],[0,-8],[130,85]],'#e4dfcf','#c9c2ae');
+ if(open<.5)flap();
+}
+function run(ms,fn){return new Promise(res=>{let t0;const f=t=>{t0=t0||t;const p=Math.min(1,(t-t0)/ms);fn(p);p<1?requestAnimationFrame(f):res()};requestAnimationFrame(f)})}
+envelope(0,0);
+/* ===== белый живой глаз ===== */
+const eye=$('eye'),Y=eye.getContext('2d');eye.width=300*K;eye.height=180*K;
+const veins=[...Array(26)].map((_,i)=>{const s=i%2?1:-1;let x=s*132,y=(Math.random()-.5)*44;const p=[[x,y]];for(let j=0;j<5;j++){x-=s*(7+Math.random()*9);y+=(Math.random()-.5)*14;p.push([x,y])}return p});
+const fib=[...Array(150)].map((_,i)=>[i/150*6.283,14+Math.random()*8,30+Math.random()*13,Math.random()]);
+let gx=0,gy=0,tx=0,ty=0,next=0,blink=0;
+function drawEye(t){
+ if(t>next){tx=(Math.random()-.5)*70;ty=(Math.random()-.5)*26;next=t+500+Math.random()*1100;if(Math.random()<.3)blink=t}
+ gx+=(tx-gx)*.18;gy+=(ty-gy)*.18;
+ const b=(t-blink)/260,lid=b<1?1-Math.sin(Math.PI*b):1,h=68*Math.max(.02,lid);
+ Y.setTransform(K,0,0,K,0,0);Y.clearRect(0,0,300,180);Y.translate(150,90);
+ const shape=()=>{Y.beginPath();Y.moveTo(-138,0);Y.bezierCurveTo(-75,-h*1.3,70,-h*1.35,138,0);Y.bezierCurveTo(70,h*1.15,-75,h*1.2,-138,0);Y.closePath()};
+ Y.save();shape();Y.clip();
+ let g=Y.createRadialGradient(0,0,20,0,0,145);g.addColorStop(0,'#ffffff');g.addColorStop(.6,'#eeebe8');g.addColorStop(1,'#a8827e');Y.fillStyle=g;Y.fillRect(-150,-90,300,180);
+ Y.strokeStyle='rgba(175,30,30,.4)';Y.lineWidth=.8;veins.forEach(p=>{Y.beginPath();p.forEach((q,i)=>i?Y.lineTo(...q):Y.moveTo(...q));Y.stroke()});
+ Y.translate(gx,gy);
+ g=Y.createRadialGradient(0,0,8,0,0,45);g.addColorStop(0,'#b9863c');g.addColorStop(.45,'#5f7f86');g.addColorStop(1,'#13232b');Y.fillStyle=g;Y.beginPath();Y.arc(0,0,45,0,7);Y.fill();
+ fib.forEach(f=>{Y.strokeStyle=f[3]>.5?'rgba(210,235,235,.35)':'rgba(10,20,25,.4)';Y.beginPath();Y.moveTo(Math.cos(f[0])*f[1],Math.sin(f[0])*f[1]);Y.lineTo(Math.cos(f[0])*f[2],Math.sin(f[0])*f[2]);Y.stroke()});
+ Y.fillStyle='#000';Y.beginPath();Y.arc(0,0,17+Math.sin(t/300)*3,0,7);Y.fill();
+ Y.fillStyle='#fff';Y.beginPath();Y.arc(-13,-14,8,0,7);Y.fill();Y.beginPath();Y.arc(12,13,3,0,7);Y.fill();
+ Y.translate(-gx,-gy);
+ g=Y.createLinearGradient(0,-70,0,-20);g.addColorStop(0,'rgba(60,20,20,.55)');g.addColorStop(1,'rgba(60,20,20,0)');Y.fillStyle=g;Y.fillRect(-150,-90,300,90);
+ Y.restore();shape();Y.strokeStyle='#5a1c1c';Y.lineWidth=4;Y.stroke();
+ requestAnimationFrame(drawEye);
+}
+function buzz(){try{tg.HapticFeedback.notificationOccurred('error')}catch(e){}if(navigator.vibrate)navigator.vibrate([200,80,300])}
+
+$('go').onclick=async()=>{
+ try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+ music();$('go').style.opacity=0;$('go').disabled=true;
+ await run(1600,p=>envelope(0,.12*ease(p)));
+ await run(1500,p=>envelope(ease(p),.12));
+ await run(3000,p=>{envelope(1,.12+.88*ease(p));if(p>.55)$('light').style.opacity=1});
+ await wait(1200);
+ show('count');$('light').style.opacity=0;
+ mode=1;await wait(1500);
+ for(const n of [3,2,1]){const e=$('num');e.className='';void e.offsetWidth;e.textContent=n;e.className='a';tone(n>1?440:880,.5,'sine',.15);await wait(1900)}
+ show('term');
+ const t=$('term'),add=x=>{t.textContent+=x+'\n';t.scrollTop=t.scrollHeight};
+ const rnd=n=>[...Array(n)].map(()=>(Math.random()*16|0).toString(16)).join('');
+ const type=async x=>{for(const c of x){t.textContent+=c;tone(1500+Math.random()*500,.015,'square',.015);await wait(22)}add('')};
+ const out=async(a,d)=>{for(const l of a){add(l);tone(700+Math.random()*600,.03,'square',.02);await wait(d||110)}};
+ const bar=async name=>{const b=t.textContent;for(let i=0;i<=30;i+=2){t.textContent=b+name+' ['+'#'.repeat(i)+'.'.repeat(30-i)+'] '+Math.round(i/.3)+'%\n';t.scrollTop=t.scrollHeight;await wait(70)}};
+ await type('root@kali:~# ./exploit.sh --target mobile --silent');
+ await out(['[*] Loading modules............... done','[*] Starting reverse TCP handler on 10.0.0.5:4444']);
+ await type('root@kali:~# nmap -sV 192.168.1.14');
+ await out(['PORT     STATE  SERVICE   VERSION','5555/tcp open   adb       Android Debug Bridge','8080/tcp open   http-proxy','[+] Session 1 opened','[+] Privilege escalation successful (uid=0)']);
+ await type('root@android:/ # ls /storage/emulated/0');
+ await out(['Alarms   DCIM   Download   Movies','Music    Pictures   Telegram']);
+ await bar('[*] Copying DCIM    ');await bar('[*] Dumping contacts');
+ for(let i=0;i<60;i++){add('0x'+rnd(8)+'  '+rnd(4)+' '+rnd(4)+' '+rnd(4)+' '+rnd(4)+'  OK');if(i%3==0)tone(2000,.02,'square',.015);await wait(35)}
+ await type('[!] Front camera: ACTIVE');await type('[!] TARGET DETECTED');await wait(900);
+ mode=2;
+ show('found');buzz();tone(90,1.6,'sawtooth',.2);tone(1400,.6,'square',.1);
+ $('box').classList.add('up');
+ const id=Math.random().toString(16).slice(2,10).toUpperCase(),t0=Date.now();
+ const upd=()=>{const s=(Date.now()-t0)/1000|0;$('info').textContent='СЕССИЯ     : '+id+'\nКАМЕРА     : АКТИВНА\nСОЕДИНЕНИЕ : УСТАНОВЛЕНО\nВРЕМЯ      : 00:'+String(s/60|0).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+ upd();setInterval(upd,1000);requestAnimationFrame(drawEye);
+};
+
+let code='';
+['1','2','3','4','5','6','7','8','9','DEL','0','OK'].forEach(k=>{const b=document.createElement('button');b.textContent=k;b.onclick=()=>press(k);$('pad').appendChild(b)});
+function press(k){
+ if(k==='DEL')code=code.slice(0,-1);
+ else if(k==='OK'){if(code.length<4)return;
+  if(code===CODE){clearInterval(timer);mode=0;tone(900,.5,'sine',.1);show('end');return}
+  buzz();tone(160,.4);$('msg').textContent='Неверный код';code=''}
+ else if(code.length<4){code+=k;tone(600,.07)}
+ $('dots').textContent=code.padEnd(4,'_');
+}
+</script></body></html>
